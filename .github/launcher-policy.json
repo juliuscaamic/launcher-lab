@@ -4,7 +4,7 @@
   "launcherBotId": 364947404,
   "launcherAppId": 6062395,
   "gateLogin": "launcher-lab-gate[bot]",
-  "mode": "live",
+  "mode": "shadow",
   "autoMergeMax": "standard",
   "maxWindowMinutes": 60,
   "marginSeconds": 120,
