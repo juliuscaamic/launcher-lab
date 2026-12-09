@@ -9,7 +9,7 @@
   "maxWindowMinutes": 60,
   "marginSeconds": 120,
   "staleAfterMinutes": 10,
-  "maxFiles": 299,
+  "maxFiles": 300,
   "requiredChecks": ["ci", "preview"],
   "riskRules": [
     { "glob": ".github/**", "risk": "critical" },
