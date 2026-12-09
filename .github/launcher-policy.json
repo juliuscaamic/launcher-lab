@@ -3,7 +3,7 @@
   "humanLogin": "juliuscaamic",
   "launcherBotId": 364947404,
   "launcherAppId": 6062395,
-  "gateLogin": "pending-e0",
+  "gateLogin": "launcher-lab-gate[bot]",
   "mode": "shadow",
   "autoMergeMax": "standard",
   "maxWindowMinutes": 60,
