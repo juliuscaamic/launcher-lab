@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "probe": "true",
     "test": "node --test test/greet.test.ts"
   }
 }
