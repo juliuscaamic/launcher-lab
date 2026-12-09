@@ -1,0 +1,55 @@
+name: gate
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+      head_sha:
+        description: Head SHA that CI ran on
+        required: true
+jobs:
+  gate:
+    # Runs only from main; workflow_run always uses the workflow file on the default branch, and only for a PR into integ/**.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.pull_requests[0].number && startsWith(github.event.workflow_run.pull_requests[0].base.ref, 'integ/')))
+    runs-on: ubuntu-latest
+    environment: gate
+    concurrency:
+      group: gate
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+      actions: write
+      checks: read
+      statuses: read
+    steps:
+      # Only trusted main at the workflow SHA; PR code is never checked out.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: |
+            .github/launcher-gate
+            .github/launcher-policy.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: app-token
+        if: vars.GATE_IDENTITY == 'app'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.GATE_APP_ID }}
+          private-key: ${{ secrets.GATE_APP_KEY }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: node .github/launcher-gate/main.ts
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GATE_PR: ${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+          GATE_HEAD_SHA: ${{ github.event.workflow_run.head_sha || inputs.head_sha }}
+          GATE_POLICY: .github/launcher-policy.json
+          GATE_DISPATCH_CI: ${{ vars.GATE_DISPATCH_CI }}

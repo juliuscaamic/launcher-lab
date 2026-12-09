@@ -1,0 +1,8 @@
+{
+  "epics": [
+    { "id": "t0", "plan": "docs/plans/probe/t0.md", "risk": "low", "scope": ["docs/probe/**"], "dependsOn": [] },
+    { "id": "t1", "plan": "docs/plans/probe/t1.md", "risk": "standard", "scope": ["src/greet.ts", "test/**"], "dependsOn": [] },
+    { "id": "t2", "plan": "docs/plans/probe/t2.md", "risk": "high", "scope": ["src/auth/**"], "dependsOn": [] },
+    { "id": "t3", "plan": "docs/plans/probe/t3.md", "risk": "standard", "scope": ["src/server.ts"], "dependsOn": ["t1"] }
+  ]
+}

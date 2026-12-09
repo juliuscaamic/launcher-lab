@@ -1,0 +1,42 @@
+{
+  "humanId": 15187521,
+  "humanLogin": "juliuscaamic",
+  "launcherBotId": 364947404,
+  "launcherAppId": 6062395,
+  "gateLogin": "pending-e0",
+  "mode": "shadow",
+  "autoMergeMax": "standard",
+  "maxWindowMinutes": 60,
+  "marginSeconds": 120,
+  "staleAfterMinutes": 10,
+  "maxFiles": 300,
+  "requiredChecks": ["ci", "preview"],
+  "riskRules": [
+    { "glob": ".github/**", "risk": "critical" },
+    { "glob": ".claude/**", "risk": "critical" },
+    { "glob": "CLAUDE.md", "risk": "critical" },
+    { "glob": "AGENTS.md", "risk": "critical" },
+    { "glob": "src/auth/**", "risk": "high" },
+    { "glob": "db/migrations/**", "risk": "high" },
+    { "glob": "package.json", "risk": "high" },
+    { "glob": "package-lock.json", "risk": "high" },
+    { "glob": "**/*.lock", "risk": "high" },
+    { "glob": "vitest.config.*", "risk": "high" },
+    { "glob": "tsconfig*.json", "risk": "high" },
+    { "glob": "test/fixtures/**", "risk": "high" },
+    { "glob": "**/__snapshots__/**", "risk": "high" },
+    { "glob": "src/**", "risk": "standard" },
+    { "glob": "test/**", "risk": "standard" },
+    { "glob": "docs/plans/**", "risk": "standard" },
+    { "glob": "docs/**/*.md", "risk": "low" },
+    { "glob": "**/*.css", "risk": "low" }
+  ],
+  "protectedPaths": [
+    ".github/**", ".claude/**", "CLAUDE.md", "AGENTS.md",
+    ".husky/**", ".gitattributes", ".gitmodules",
+    "**/.env*", ".npmrc", "**/.mcp.json",
+    "tsconfig*.json", "eslint.config.*", "vitest.config.*", "playwright.config.*", "jest.config.*",
+    ".github/launcher-policy.json", ".github/launcher-gate/**"
+  ],
+  "contentSignals": ["\\.(skip|only)\\(", "fixme", "process\\.env\\.CI"]
+}
