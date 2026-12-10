@@ -5,7 +5,7 @@
   "launcherAppId": 6062395,
   "gateLogin": "launcher-lab-gate[bot]",
   "mode": "shadow",
-  "autoMergeMax": "standard",
+  "autoMergeMax": "critical",
   "maxWindowMinutes": 60,
   "marginSeconds": 120,
   "staleAfterMinutes": 10,
