@@ -1,0 +1,7 @@
+{
+  "epics": [
+    { "id": "p2a", "plan": "docs/plans/pilot2/p2a.md", "risk": "standard", "scope": ["src/greet.ts", "test/**"], "budgetMinutes": 8, "dependsOn": [] },
+    { "id": "p2b", "plan": "docs/plans/pilot2/p2b.md", "risk": "low", "scope": ["docs/pilot/**"], "budgetMinutes": 6, "dependsOn": ["p2a"] },
+    { "id": "p2c", "plan": "docs/plans/pilot2/p2c.md", "risk": "standard", "scope": ["src/greet.ts"], "budgetMinutes": 6, "dependsOn": [] }
+  ]
+}

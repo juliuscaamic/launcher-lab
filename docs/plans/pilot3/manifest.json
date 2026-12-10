@@ -1,0 +1,5 @@
+{
+  "epics": [
+    { "id": "p3a", "plan": "docs/plans/pilot3/p3a.md", "risk": "standard", "scope": ["src/greet.ts", "test/**"], "budgetMinutes": 8, "dependsOn": [] }
+  ]
+}
