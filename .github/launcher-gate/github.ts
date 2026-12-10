@@ -170,7 +170,7 @@ export async function gatherInputs(api: Api, fullName: string, prNumber: number,
   const blobsAtHead: Record<string, string | undefined> = {};
   if (a) for (const path of [a.manifestPath, ...a.epics.map((e) => e.planPath)]) blobsAtHead[path] = (await blob(path, headSha)).sha;
   const pr: PrFacts = {
-    number: p.number, authorId: p.user?.id, baseRef, headRef: p.head?.ref, headSha, headRepo: p.head?.repo?.full_name ?? '',
+    number: p.number, state: p.state, authorId: p.user?.id, baseRef, headRef: p.head?.ref, headSha, headRepo: p.head?.repo?.full_name ?? '',
     changedFiles: p.changed_files,
     files: files.map((x) => ({ path: x.filename, previousPath: x.previous_filename, status: x.status, patch: x.patch, binary: false })),
     checks: (await checksOn(headSha)).map((c) => ({ name: c.name, headSha: c.head_sha, conclusion: c.conclusion })),
@@ -228,6 +228,7 @@ export async function tailCheck(api: Api, fullName: string, policyPath: string, 
   const policySha = await latestPolicySha(api, fullName, policyPath);
   const p = await api.get<J>(`${r}/pulls/${g.pr.number}`);
   if (policySha !== g.main.policySha) return `tail check: policy commit on main changed (${g.main.policySha} -> ${policySha})`;
+  if (p.state !== 'open') return 'tail check: PR is not open';
   if (p.base?.ref !== g.pr.baseRef) return `tail check: PR base changed (${g.pr.baseRef} -> ${p.base?.ref})`;
   if (p.head?.sha !== g.pr.headSha) return `tail check: PR head changed (${g.pr.headSha} -> ${p.head?.sha})`;
   const v = verifyAuthority(issue, g.policy, { ...g.main, policySha }, g.repo, now());

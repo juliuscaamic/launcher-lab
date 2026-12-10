@@ -5,7 +5,7 @@ import { RISKS } from './types.ts';
 import type { Authority, IssueFacts, MainFacts, Policy, Risk } from './types.ts';
 
 // Deliberately no PR body or title: nothing the PR author writes can influence the decision (X15).
-export interface PrFacts { number: number; authorId: number; baseRef: string; headRef: string; headSha: string; headRepo: string; changedFiles: number; files: PrFile[]; checks: { name: string; headSha: string; conclusion: string | null }[]; blobsAtHead: Record<string, string | undefined> }
+export interface PrFacts { number: number; state: string; authorId: number; baseRef: string; headRef: string; headSha: string; headRepo: string; changedFiles: number; files: PrFile[]; checks: { name: string; headSha: string; conclusion: string | null }[]; blobsAtHead: Record<string, string | undefined> }
 export interface TargetFacts { tipSha: string; baseIsAncestor: boolean; history: { sha: string; mergedById?: number; mergedByLogin?: string; prBase?: string }[]; mergedEpics: Record<string, { mergeSha: string; ancestorOfTip: boolean }>; tipCi: string }
 export interface GateInputs { repo: { id: number; fullName: string }; policy: Policy; main: MainFacts; issues: IssueFacts[]; pr: PrFacts; ciHeadSha: string; target: TargetFacts }
 export interface Decision { decision: 'merge' | 'would-merge' | 'refuse'; risk?: Risk; epicId?: string; hash?: string; reasons: string[] }
@@ -38,7 +38,8 @@ export function decide(i: GateInputs, now: number): Decision {
     else { no(`authority: ${v.reason}`); a = issueAuthority(issue, policy.launcherBotId); }
   }
 
-  // 2. Base, head, author, epic.
+  // 2. State, base, head, author, epic.
+  if (pr.state !== 'open') no('PR is not open');
   if (!pr.baseRef.startsWith('integ/') || pr.baseRef !== a?.targetBranch) no(`base ${pr.baseRef} is not the authority's target branch`);
   if (pr.headRepo !== i.repo.fullName) no(`head is from a fork (${pr.headRepo})`);
   if (pr.authorId !== policy.launcherBotId) no('PR author is not the launcher bot');
