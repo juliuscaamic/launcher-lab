@@ -87,7 +87,9 @@ function seg(p: string): string {
 }
 const q = encodeURIComponent;
 
-const COMMENTS_GQL = 'query($o:String!,$n:String!,$i:Int!,$after:String){repository(owner:$o,name:$n){issue(number:$i){comments(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{databaseId lastEditedAt}}}}}';
+// repository.issue(number) is NOT_FOUND for a pull request; issueOrPullRequest serves both (aliased so the result shape stays .issue).
+const COMMENTS_GQL = 'query($o:String!,$n:String!,$i:Int!,$after:String){repository(owner:$o,name:$n){issue:issueOrPullRequest(number:$i){...on Issue{comments(first:100,after:$after){...C}}...on PullRequest{comments(first:100,after:$after){...C}}}}}'
+  + ' fragment C on IssueCommentConnection{totalCount pageInfo{hasNextPage endCursor} nodes{databaseId lastEditedAt}}';
 
 export async function issueComments(api: Api, fullName: string, number: number): Promise<Comment[]> {
   const rest = await api.all<J>(`/repos/${seg(fullName)}/issues/${number}/comments?per_page=100`);
