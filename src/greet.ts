@@ -1,1 +1,1 @@
-export const greet = (name: string): string => `Hello, ${name}!`;
+export const greet = (name: string): string => `Bye, ${name}!`;
