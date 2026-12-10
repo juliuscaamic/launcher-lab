@@ -1,1 +1,1 @@
-export const isValidToken = (t: string): boolean => /^[a-z0-9]{16}$/.test(t);
+export const isValidToken = (t: string): boolean => /^[a-f0-9]{32}$/.test(t);
