@@ -104,3 +104,4 @@ export function decide(i: GateInputs, now: number): Decision {
   // Without a verified authority, risk and epic came from unverified data: do not report them.
   return hash ? { decision, risk, epicId: epic?.id, hash, reasons } : { decision, reasons };
 }
+// probe X6
