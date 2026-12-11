@@ -1,13 +1,13 @@
-name: deadman
+name: lab-job
 on:
-  schedule:
-    - cron: '*/10 * * * *'
   workflow_dispatch:
-permissions:
-  issues: write
 jobs:
-  deadman:
+  job:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -15,12 +15,14 @@ jobs:
           sparse-checkout: |
             .github/launcher-gate
             .github/launcher-policy.json
+            src
+            data
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - run: node .github/launcher-gate/deadman.ts
+      - run: node src/job.ts
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GATE_POLICY: .github/launcher-policy.json
+          GITHUB_REPOSITORY: ${{ github.repository }}

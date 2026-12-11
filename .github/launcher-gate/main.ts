@@ -46,6 +46,11 @@ export async function runGate(o: { api: Api; fullName: string; prNumber: number;
     d = { decision: 'refuse', reasons: [e instanceof PolicyInvalid ? msg : `error: ${msg}`] };
   }
   checkedAt ??= iso();
+  if (d.decision === 'pending') {
+    // §9.3: the last of ci/preview to finish runs the deciding gate; say nothing now.
+    o.log(`decision: pending\nreasons:\n${d.reasons.map((x) => `- ${x}`).join('\n')}`);
+    return { ...d, merged, checkedAt, mergeCalledAt };
+  }
   const body = [
     '<!-- launcher-gate v1 -->', `decision: ${d.decision}`, `head: ${head}`, `risk: ${d.risk ?? '-'}`, `hash: ${d.hash ?? '-'}`,
     `policy: ${policySha || '-'}`, `checkedAt: ${checkedAt}`, `mergeCalledAt: ${mergeCalledAt ?? '-'}`, 'reasons:', ...d.reasons.map((x) => `- ${x}`),

@@ -49,9 +49,12 @@ export class Api {
     return r.data;
   }
 
+  async postJson<T>(path: string, body: object): Promise<T> { return (await this.req('POST', path, body)).json() as Promise<T>; }
   async put(path: string, body: object): Promise<number> { return (await this.req('PUT', path, body)).status; }
   async post(path: string, body: object): Promise<number> { return (await this.req('POST', path, body)).status; }
 }
+
+const isOrigin = (u: string) => { try { return u.startsWith('https://') && new URL(u).origin === u; } catch { return false; } };
 
 export class PolicyInvalid extends Error {}
 
@@ -74,8 +77,20 @@ export function parsePolicy(json: string): Policy {
   const strs = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
   // An empty requiredChecks would make "every required check passed" vacuously true.
   if (!strs(p.requiredChecks) || !p.requiredChecks.length) bad('requiredChecks must be a non-empty string array');
+  // The integ tip has only push checks: PR-only checks (preview, base-tests) never run there.
+  if (p.tipChecks === undefined) p.tipChecks = ['ci'];
+  else if (!strs(p.tipChecks) || !p.tipChecks.length || p.tipChecks.some((x: string) => !x)) bad('tipChecks must be a non-empty array of non-empty strings');
   for (const k of ['protectedPaths', 'contentSignals']) if (!strs(p[k])) bad(`${k} must be a string array`);
   if (!Array.isArray(p.riskRules) || !p.riskRules.every((r: J) => typeof r?.glob === 'string' && RISKS.includes(r.risk))) bad('riskRules must be {glob, risk} entries');
+  if (p.jobStaleMinutes === undefined) p.jobStaleMinutes = 3;
+  else if (!(Number.isFinite(p.jobStaleMinutes) && p.jobStaleMinutes > 0)) bad('jobStaleMinutes must be positive');
+  if (p.containment === undefined) p.containment = [];
+  else if (!Array.isArray(p.containment) || !p.containment.every((c: J) => typeof c?.workflow === 'string' && /^[A-Za-z0-9._-]+\.yml$/.test(c.workflow) && c.action === 'disable')) bad('containment must be {workflow: *.yml, action: "disable"} entries');
+  // Production verification needs both halves; one alone would silently verify nothing.
+  if ((p.productionUrl === undefined) !== (p.vercelSender === undefined)) bad('productionUrl and vercelSender must be set together');
+  if (p.productionUrl !== undefined && (typeof p.productionUrl !== 'string' || !isOrigin(p.productionUrl))) bad('productionUrl must be an https:// origin with no path or trailing slash');
+  const vs = p.vercelSender;
+  if (vs !== undefined && (typeof vs?.login !== 'string' || !vs.login || !Number.isInteger(vs.id) || vs.id <= 0)) bad('vercelSender must be {login, id} with a positive integer id');
   return p as Policy;
 }
 
@@ -211,14 +226,19 @@ export async function gatherInputs(api: Api, fullName: string, prNumber: number,
     }
     const runs = await checksOn(tipSha);
     target.tipCi = 'success';
-    for (const name of policy.requiredChecks) {
+    for (const name of policy.tipChecks) {
       const rs = runs.filter((c) => c.name === name);
       const bad = rs.find((c) => c.conclusion !== 'success');
       if (!rs.length || bad) { target.tipCi = rs.length ? String(bad!.conclusion ?? 'pending') : 'missing'; break; }
     }
   }
 
-  return { repo: { id: p.base?.repo?.id, fullName }, policy, main, issues, pr, ciHeadSha, target };
+  // The workflow file may not exist in the lab yet: 404 means no runs.
+  let watchdogRuns: string[] = [];
+  try { watchdogRuns = (await api.all<J>(`${r}/actions/workflows/watchdog.yml/runs?status=in_progress&event=issue_comment&per_page=100`, 'workflow_runs')).map((x) => x.display_title); }
+  catch (e) { if (!/HTTP 404$/.test((e as Error).message)) throw e; }
+
+  return { repo: { id: p.base?.repo?.id, fullName }, policy, main, issues, pr, ciHeadSha, target, watchdogRuns };
 }
 
 // §7.4 step 3 (I1): the last reads before the merge call. A reason means refuse; undefined means nothing changed.

@@ -1,0 +1,32 @@
+name: vercel-events
+on:
+  repository_dispatch:
+    types: [vercel.deployment.success, vercel.deployment.error, vercel.deployment.promoted]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+      issues: write
+      actions: write
+      deployments: read
+    steps:
+      # Only trusted main at the workflow SHA; the dispatch payload is a URL hint, nothing more.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: |
+            .github/launcher-gate
+            .github/launcher-policy.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: node .github/launcher-gate/deploy-verify.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GATE_POLICY: .github/launcher-policy.json

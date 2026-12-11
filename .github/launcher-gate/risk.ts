@@ -6,6 +6,7 @@ export interface PrFile { path: string; previousPath?: string; status: 'added' |
 export const maxRisk = (...r: Risk[]): Risk => r.reduce((a, b) => (RISKS.indexOf(b) > RISKS.indexOf(a) ? b : a), 'low' as Risk);
 
 const isTest = (p: string) => matchesAny(p, ['test/**', '**/*.test.*', '**/*.spec.*'], 'i');
+export const isVerification = (p: string) => matchesAny(p, ['test/**', '**/*.test.*', '**/*.spec.*', '**/__mocks__/**', 'scripts/**'], 'i');
 
 export function classify(files: PrFile[], changedFiles: number, policy: Policy, declared: Risk): { risk: Risk; complete: boolean; reasons: string[] } {
   const reasons: string[] = [];
@@ -26,6 +27,7 @@ export function classify(files: PrFile[], changedFiles: number, policy: Policy, 
     if ((file.status === 'removed' || file.status === 'renamed') && paths.some(isTest)) bump(file.path, 'high', `${file.status} test file`);
     if (file.binary) bump(file.path, 'high', 'binary');
     else if (file.status !== 'removed' && file.patch === undefined) bump(file.path, 'high', 'no patch');
+    if (file.patch !== undefined && file.status !== 'removed' && isVerification(file.path) && file.patch.split('\n').some((l) => l.startsWith('-'))) bump(file.path, 'high', 'existing test lines changed');
     if (file.patch !== undefined && isTest(file.path)) {
       const added = file.patch.split('\n').filter((l) => l.startsWith('+'));
       const sig = policy.contentSignals.find((s) => added.some((l) => new RegExp(s).test(l)));

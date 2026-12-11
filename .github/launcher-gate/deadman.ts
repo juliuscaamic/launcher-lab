@@ -1,5 +1,6 @@
 import { Api, loadPolicy } from './github.ts';
 import { lastSeen } from './authority.ts';
+import { GITHUB_ACTIONS_BOT } from './incident.ts';
 import type { Policy } from './types.ts';
 
 const MARKER = '<!-- launcher-deadman -->';
@@ -12,8 +13,8 @@ export async function deadman(api: Api, fullName: string, policy: Policy, now: n
     if (i.pull_request || i.user?.id !== policy.launcherBotId) continue;
     const seen = lastSeen(i.body ?? '');
     if (seen !== undefined && now - seen <= policy.staleAfterMinutes * 60_000) continue;
-    const comments = await api.all<{ body?: string; user?: { type?: string } }>(`${r}/issues/${i.number}/comments?per_page=100`);
-    if (comments.some((c) => c.user?.type === 'Bot' && c.body?.includes(MARKER))) continue;
+    const comments = await api.all<{ body?: string; user?: { id?: number } }>(`${r}/issues/${i.number}/comments?per_page=100`);
+    if (comments.some((c) => c.user?.id === GITHUB_ACTIONS_BOT && c.body?.includes(MARKER))) continue;
     await api.post(`${r}/issues/${i.number}/comments`, {
       body: `${MARKER}\n@${policy.humanLogin} the launcher heartbeat on this away run is older than ${policy.staleAfterMinutes} minutes. The launcher may be offline.`,
     });

@@ -7,8 +7,8 @@ import type { Authority, IssueFacts, MainFacts, Policy, Risk } from './types.ts'
 // Deliberately no PR body or title: nothing the PR author writes can influence the decision (X15).
 export interface PrFacts { number: number; state: string; authorId: number; baseRef: string; headRef: string; headSha: string; headRepo: string; changedFiles: number; files: PrFile[]; checks: { name: string; headSha: string; conclusion: string | null }[]; blobsAtHead: Record<string, string | undefined> }
 export interface TargetFacts { tipSha: string; baseIsAncestor: boolean; history: { sha: string; mergedById?: number; mergedByLogin?: string; prBase?: string }[]; mergedEpics: Record<string, { mergeSha: string; ancestorOfTip: boolean }>; tipCi: string }
-export interface GateInputs { repo: { id: number; fullName: string }; policy: Policy; main: MainFacts; issues: IssueFacts[]; pr: PrFacts; ciHeadSha: string; target: TargetFacts }
-export interface Decision { decision: 'merge' | 'would-merge' | 'refuse'; risk?: Risk; epicId?: string; hash?: string; reasons: string[] }
+export interface GateInputs { repo: { id: number; fullName: string }; policy: Policy; main: MainFacts; issues: IssueFacts[]; pr: PrFacts; ciHeadSha: string; target: TargetFacts; watchdogRuns: string[] }
+export interface Decision { decision: 'merge' | 'would-merge' | 'refuse' | 'pending'; risk?: Risk; epicId?: string; hash?: string; reasons: string[] }
 
 export const issueAuthority = (issue: IssueFacts, botId: number): Authority | undefined =>
   issue.comments.filter((c) => c.userId === botId).map((c) => parseAuthorityComment(c.body)).find((a) => a !== undefined);
@@ -54,11 +54,17 @@ export function decide(i: GateInputs, now: number): Decision {
   if (i.ciHeadSha !== pr.headSha) no(`CI ran on ${i.ciHeadSha}, not the PR head ${pr.headSha}`);
 
   // 4. Required checks.
+  // §9.3: missing or still running is pending, not a refusal, unless something else already refuses.
+  const pending: string[] = [];
   for (const name of policy.requiredChecks) {
     const runs = pr.checks.filter((c) => c.name === name && c.headSha === pr.headSha);
-    if (runs.length === 0) no(`required check ${name} missing on head`);
-    else if (runs.some((c) => c.conclusion !== 'success')) no(`required check ${name} not success on head`);
+    if (runs.length === 0) pending.push(`required check ${name} missing on head`);
+    else if (runs.some((c) => c.conclusion !== null && c.conclusion !== 'success')) no(`required check ${name} not success on head`);
+    else if (runs.some((c) => c.conclusion === null)) pending.push(`required check ${name} still in progress on head`);
   }
+
+  // §7.2/§9.3: no watchdog run in progress for the issue means monitoring is unknown.
+  if (typeof issue !== 'string' && !i.watchdogRuns.includes(`watchdog #${issue.number}`)) no(`monitoring: no watchdog running for issue #${issue.number}`);
 
   // 5. Scope, same rule as src/scope.ts.
   if (epic) {
@@ -101,7 +107,8 @@ export function decide(i: GateInputs, now: number): Decision {
   }
 
   // 10. Mode.
-  const decision = reasons.length ? 'refuse' : policy.mode === 'live' ? 'merge' : 'would-merge';
+  const decision: Decision['decision'] = reasons.length ? 'refuse' : pending.length ? 'pending' : policy.mode === 'live' ? 'merge' : 'would-merge';
   // Without a verified authority, risk and epic came from unverified data: do not report them.
+  if (decision === 'pending') reasons.push(...pending);
   return hash ? { decision, risk, epicId: epic?.id, hash, reasons } : { decision, reasons };
 }

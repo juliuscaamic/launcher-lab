@@ -1,0 +1,5 @@
+{
+  "epics": [
+    { "id": "repair", "plan": "docs/plans/runbooks/repair.md", "waitFor": "incident", "scope": ["src/**", "test/**", "docs/incidents/**"], "risk": "standard", "dependsOn": [] }
+  ]
+}

@@ -1,0 +1,36 @@
+name: watchdog
+run-name: watchdog #${{ github.event.issue.number }}
+on:
+  issue_comment:
+    types: [created]
+jobs:
+  watch:
+    # Only the human's approval comment on an issue; the script checks the ID again against the policy.
+    if: github.event.issue.pull_request == null && github.event.comment.user.id == fromJSON(vars.HUMAN_ID || '0')
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    concurrency:
+      group: watchdog-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: |
+            .github/launcher-gate
+            .github/launcher-policy.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: node .github/launcher-gate/watchdog.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GATE_POLICY: .github/launcher-policy.json
+          WATCHDOG_TEST_FAIL: ${{ vars.WATCHDOG_TEST_FAIL }}
