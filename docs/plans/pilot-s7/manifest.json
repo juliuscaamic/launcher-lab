@@ -1,0 +1,8 @@
+{
+  "epics": [
+    { "id": "s7a", "plan": "docs/plans/pilot-s7/s7a.md", "risk": "low", "scope": ["docs/pilot/**"], "budgetMinutes": 6, "dependsOn": [] },
+    { "id": "s7b", "plan": "docs/plans/pilot-s7/s7b.md", "risk": "standard", "scope": ["src/greet.ts", "test/**"], "budgetMinutes": 8, "dependsOn": ["s7a"] },
+    { "id": "s7c", "plan": "docs/plans/pilot-s7/s7c.md", "risk": "low", "scope": ["docs/pilot/**"], "budgetMinutes": 6, "dependsOn": ["s7b"] },
+    { "id": "s7d", "plan": "docs/plans/pilot-s7/s7d.md", "risk": "standard", "scope": ["src/greet.ts", "test/**"], "budgetMinutes": 8, "dependsOn": ["s7c"] }
+  ]
+}
