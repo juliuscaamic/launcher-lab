@@ -1,0 +1,5 @@
+{
+  "epics": [
+    { "id": "r1", "plan": "docs/plans/pilot-reopen/r1.md", "risk": "low", "scope": ["docs/pilot/**"], "budgetMinutes": 6, "dependsOn": [] }
+  ]
+}
