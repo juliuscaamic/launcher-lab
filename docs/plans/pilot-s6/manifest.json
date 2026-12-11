@@ -1,0 +1,7 @@
+{
+  "epics": [
+    { "id": "s6a", "plan": "docs/plans/pilot-s6/s6a.md", "risk": "low", "scope": ["docs/pilot/**"], "budgetMinutes": 6, "dependsOn": [] },
+    { "id": "s6b", "plan": "docs/plans/pilot-s6/s6b.md", "risk": "standard", "scope": ["src/greet.ts", "test/**"], "budgetMinutes": 8, "dependsOn": ["s6a"] },
+    { "id": "s6c", "plan": "docs/plans/pilot-s6/s6c.md", "risk": "high", "scope": ["src/auth/**"], "budgetMinutes": 6, "dependsOn": ["s6b"] }
+  ]
+}
