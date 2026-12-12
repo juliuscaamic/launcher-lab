@@ -13,8 +13,10 @@ export async function runGate(o: { api: Api; fullName: string; prNumber: number;
   let policySha = '';
   let checkedAt: string | undefined;
   let mergeCalledAt: string | undefined;
+  let gateLogin: string | undefined;
   try {
     const first = await gatherInputs(o.api, o.fullName, o.prNumber, o.ciHeadSha, o.policyPath);
+    gateLogin = first.policy.gateLogin;
     ({ headSha: head } = first.pr);
     policySha = first.main.policySha;
     checkedAt = iso();
@@ -56,7 +58,18 @@ export async function runGate(o: { api: Api; fullName: string; prNumber: number;
     `policy: ${policySha || '-'}`, `checkedAt: ${checkedAt}`, `mergeCalledAt: ${mergeCalledAt ?? '-'}`, 'reasons:', ...d.reasons.map((x) => `- ${x}`),
   ].join('\n');
   o.log(body);
-  await o.api.post(`${r}/issues/${o.prNumber}/comments`, { body });
+  // §9.3: ci and preview each start a run; when both finish before the first run reads them, both see the final state.
+  // Post only when the decision differs from the gate's own last comment (timestamps aside).
+  const same = (x: string) => x.split('\n').filter((l) => !/^(checkedAt|mergeCalledAt): /.test(l)).join('\n');
+  let last: string | undefined;
+  if (gateLogin) {
+    try {
+      last = (await o.api.all<{ body?: string; user?: { login?: string } }>(`${r}/issues/${o.prNumber}/comments?per_page=100`))
+        .filter((c) => c.user?.login === gateLogin && c.body?.startsWith('<!-- launcher-gate v1 -->')).at(-1)?.body;
+    } catch { /* unreadable: post anyway */ }
+  }
+  if (last !== undefined && same(last) === same(body)) o.log('unchanged since the last decision comment; not posted');
+  else await o.api.post(`${r}/issues/${o.prNumber}/comments`, { body });
   return { ...d, merged, checkedAt, mergeCalledAt };
 }
 
