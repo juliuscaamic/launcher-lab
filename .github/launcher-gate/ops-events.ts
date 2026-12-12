@@ -14,8 +14,8 @@ export async function opsEvent(o: { api: Api; fullName: string; policy: Policy; 
   // workflow_run.path may carry an @ref suffix (".github/workflows/x.yml@refs/heads/main").
   const path = String(run.path).split('@')[0];
 
-  // A PR branch can add a workflow with any name, so name alone proves nothing.
-  if (run.name === 'watchdog' && path === '.github/workflows/watchdog.yml' && run.event === 'issue_comment') {
+  // Identify by path: a PR branch can add a workflow with any name, and run-name replaces the watchdog's `name`.
+  if (path === '.github/workflows/watchdog.yml' && run.event === 'issue_comment') {
     // A skipped run never started (a stranger's comment).
     const n = /^watchdog #(\d+)$/.exec(String(run.display_title))?.[1];
     if (!n || run.conclusion === 'skipped') return [];
