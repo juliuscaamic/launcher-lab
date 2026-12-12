@@ -4,14 +4,18 @@ import { GITHUB_ACTIONS_BOT } from './incident.ts';
 import type { Policy } from './types.ts';
 
 const MARKER = '<!-- launcher-deadman -->';
+// ponytail: the launcher writes "Last seen" only after approval; until then allow its default approval wait (approvalTimeoutMinutes 15). A longer configured wait can still alert early.
+const APPROVAL_WAIT_MS = 15 * 60_000;
 
 // Alert only (spec 7.7): one comment per stale open away-run issue, deduplicated by MARKER.
 export async function deadman(api: Api, fullName: string, policy: Policy, now: number): Promise<number[]> {
   const r = `/repos/${fullName}`;
   const alerted: number[] = [];
-  for (const i of await api.all<{ number: number; body?: string; pull_request?: unknown; user?: { id?: number } }>(`${r}/issues?labels=away-run&state=open&per_page=100`)) {
+  for (const i of await api.all<{ number: number; body?: string; created_at?: string; pull_request?: unknown; user?: { id?: number } }>(`${r}/issues?labels=away-run&state=open&per_page=100`)) {
     if (i.pull_request || i.user?.id !== policy.launcherBotId) continue;
-    const seen = lastSeen(i.body ?? '');
+    const body = i.body ?? '';
+    const created = Date.parse(i.created_at ?? '');
+    const seen = /^Last seen: /m.test(body) ? lastSeen(body) : Number.isNaN(created) ? undefined : created + APPROVAL_WAIT_MS;
     if (seen !== undefined && now - seen <= policy.staleAfterMinutes * 60_000) continue;
     const comments = await api.all<{ body?: string; user?: { id?: number } }>(`${r}/issues/${i.number}/comments?per_page=100`);
     if (comments.some((c) => c.user?.id === GITHUB_ACTIONS_BOT && c.body?.includes(MARKER))) continue;
