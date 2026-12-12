@@ -1,5 +1,5 @@
 name: watchdog
-run-name: watchdog #${{ github.event.issue.number }}
+run-name: 'watchdog #${{ github.event.issue.number }}'
 on:
   issue_comment:
     types: [created]
