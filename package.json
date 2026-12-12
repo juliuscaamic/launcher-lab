@@ -4,7 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "vercel-build": "exit 1",
     "test": "node --test test/greet.test.ts test/job.test.ts"
   }
 }
