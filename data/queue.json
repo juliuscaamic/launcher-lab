@@ -1,5 +1,6 @@
 [
   { "id": "a", "units": 3 },
   { "id": "b", "units": 5 },
-  { "id": "c", "units": 2 }
+  { "id": "c", "units": 2 },
+  { "id": "bad", "units": -1 }
 ]
