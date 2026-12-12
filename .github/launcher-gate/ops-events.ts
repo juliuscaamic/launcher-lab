@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { approvalLine } from './authority.ts';
 import { Api, loadPolicy } from './github.ts';
 import { GITHUB_ACTIONS_BOT, postOnce } from './incident.ts';
 import { authorityOf } from './watchdog.ts';
@@ -23,6 +24,9 @@ export async function opsEvent(o: { api: Api; fullName: string; policy: Policy; 
     if (issue.state !== 'open' || issue.user?.id !== policy.launcherBotId || !issue.labels?.some((l: J) => l.name === 'away-run')) return [];
     const a = await authorityOf(api, fullName, policy, Number(n));
     if (!a || !(now < Date.parse(a.expiresAt))) return [];
+    // No valid approval, no window: a human's other comment also starts a run, which exits at once.
+    const comments = await api.all<J>(`${r}/issues/${n}/comments?per_page=100`);
+    if (!comments.some((c) => c.user?.id === policy.humanId && c.created_at === c.updated_at && String(c.body).trim() === approvalLine(a))) return [];
     // Another run (a re-approval, a duplicate) may still be watching: only an unwatched window is a gap.
     const live = (await Promise.all(['in_progress', 'queued'].map((st) => api.all<J>(`${r}/actions/workflows/watchdog.yml/runs?status=${st}&per_page=100`, 'workflow_runs')))).flat();
     if (live.some((x) => x.display_title === `watchdog #${n}`)) return [];
