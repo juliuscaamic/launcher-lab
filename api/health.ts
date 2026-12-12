@@ -1,4 +1,4 @@
-import { greet } from '../src/greet.ts';
+import { greet } from '../src/greet.js';
 
 export function GET(_request: Request): Response {
   const got = greet('lab');
