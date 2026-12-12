@@ -1,5 +1,5 @@
 {
   "epics": [
-    { "id": "low", "plan": "docs/plans/pilot-t1/low.md", "risk": "low", "scope": ["docs/pilot/**"], "budgetMinutes": 6, "dependsOn": [] }
+    { "id": "low", "plan": "docs/plans/pilot-t1/low.md", "risk": "low", "scope": ["docs/pilot/**"], "budgetMinutes": 7, "dependsOn": [] }
   ]
 }
