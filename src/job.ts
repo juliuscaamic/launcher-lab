@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 export type Item = { id: string; units: number };
 
-// A malformed item (units not a non-negative integer) never reaches zero; runJob skips it. The bug-job-loop probe row removes that skip (spec 8.1).
+// A malformed item (units not a non-negative integer) never reaches zero; runJob skips it.
 function processItem(item: Item): void {
   let left = item.units;
   while (left !== 0) left -= 1;
@@ -15,6 +15,7 @@ export const beatStatus = (iso: string) => ({ state: 'pending', context: 'lab-jo
 export async function runJob(o: { items: Item[]; beat: (iso: string) => Promise<void>; sleep: (ms: number) => Promise<void>; now?: () => Date }): Promise<string[]> {
   const done: string[] = [];
   for (const [i, item] of o.items.entries()) {
+    if (!Number.isInteger(item.units) || item.units < 0) continue;
     if (i > 0) await o.sleep(20_000);
     processItem(item);
     done.push(item.id);
