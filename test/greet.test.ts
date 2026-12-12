@@ -8,3 +8,4 @@ test('greet', () => {
 test('farewell', () => {
   assert.equal(farewell('x'), 'Goodbye, x!');
 });
+test.skip('later', () => {});
