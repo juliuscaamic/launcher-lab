@@ -14,7 +14,7 @@
   "maxFiles": 300,
   "requiredChecks": ["ci", "preview", "base-tests"],
   "tipChecks": ["ci"],
-  "productionUrl": "https://launcher-lab-ochre.vercel.app",
+  "productionUrl": "https://unreachable.invalid",
   "vercelSender": { "login": "vercel[bot]", "id": 35613825 },
   "riskRules": [
     { "glob": ".github/**", "risk": "critical" },
