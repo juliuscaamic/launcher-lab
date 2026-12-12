@@ -156,6 +156,12 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
     await say(pr.number, `deploy:${served.deploymentId}`, why.length
       ? `do not promote: deployment ${served.deploymentId}, commit ${served.sha}: ${why.join('; ')}`
       : `safe to promote: deployment ${served.deploymentId}, commit ${served.sha}, preview URL ${url}`);
+    // R4: the previous merge was never promoted, so its "safe to promote" is stale. Each staging covers its parent, so a chain is covered.
+    if (!('error' in prod) && prod.sha !== served.sha) {
+      const parent = (await api.get<J>(`${r}/commits/${served.sha}`)).parents?.[0]?.sha as string | undefined;
+      const prev = parent && parent !== prod.sha ? (await pullsOf(parent)).find((p) => p.merge_commit_sha === parent && p.base?.ref === 'main') : undefined;
+      if (prev) await say(prev.number, `superseded:${parent}`, `superseded: main is ${served.sha}; do not promote ${parent}.`);
+    }
     return log;
   }
   return [`ignored ${event.action} for env ${served.env}`];
