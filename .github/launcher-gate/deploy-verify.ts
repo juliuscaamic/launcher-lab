@@ -68,6 +68,29 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
   const NO_PROD = 'cannot confirm production deployment';
 
   const served = await readDeployment(url, get);
+  const failed = event.action === 'vercel.deployment.error' || event.action === 'vercel.deployment.failed';
+  const reportPreview = async (sha: string, prs: J[], why: string[]) => {
+    const ok = why.length === 0;
+    await api.post(`${r}/check-runs`, { name: 'preview', head_sha: sha, status: 'completed', conclusion: ok ? 'success' : 'failure', output: { title: ok ? 'preview ok' : 'preview failed', summary: ok ? `${url} is healthy` : why.join('; ') } });
+    log.push(`check preview ${ok ? 'success' : 'failure'} ${sha}`);
+    // The gate never runs for a human PR into main.
+    for (const p of prs.filter((p) => String(p.base?.ref).startsWith('integ/'))) {
+      await api.post(`${r}/actions/workflows/gate.yml/dispatches`, { ref: 'main', inputs: { pr: String(p.number), head_sha: sha } });
+      log.push(`dispatch gate #${p.number}`);
+    }
+    return log;
+  };
+  const openHeads = async (sha: string) => (await pullsOf(sha)).filter((p) => p.state === 'open' && p.head?.sha === sha);
+  // V6: a failed build serves nothing, so the sha comes from Vercel's own GitHub Deployment at the event's origin.
+  // ponytail: only the 30 newest deployments are searched; page further if failures arrive later than that.
+  const failedPreviewSha = async () => {
+    for (const d of await api.get<J[]>(`${r}/deployments?per_page=30`)) {
+      if (d.creator?.login !== vercelSender.login || d.creator?.id !== vercelSender.id || !String(d.environment).toLowerCase().startsWith('preview')) continue;
+      const st = (await api.get<J[]>(`${r}/deployments/${d.id}/statuses?per_page=1`))[0];
+      if ((st?.state === 'failure' || st?.state === 'error') && origin(st.environment_url || st.target_url) === origin(url) && /^[0-9a-f]{40}$/.test(d.sha)) return d.sha as string;
+    }
+    return undefined;
+  };
 
   if (event.action === 'vercel.deployment.promoted') {
     if ('error' in served) return [`error: ${served.error}`];
@@ -84,9 +107,17 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
     return log;
   }
 
+  if (failed && 'error' in served) {
+    const sha = await failedPreviewSha();
+    if (sha) {
+      const prs = await openHeads(sha);
+      if (!prs.length) return [`${sha} is not an open PR head; no check posted`];
+      return reportPreview(sha, prs, [`Vercel build failed (${event.action}); ${url} serves nothing`]);
+    }
+  }
   // The payload is untrusted, so a failed production deployment is told apart only by not being a readable preview.
-  if (event.action === 'vercel.deployment.error' && 'error' in served && hint === 'preview') return [`preview deployment error, sha unreadable: ${served.error}; nothing posted`];
-  if (event.action === 'vercel.deployment.error' && ('error' in served || served.env === 'production')) {
+  if (failed && 'error' in served && hint === 'preview') return [`preview deployment error, sha unreadable: ${served.error}; nothing posted`];
+  if (failed && ('error' in served || served.env === 'production')) {
     const main = await mainSha();
     const pr = (await pullsOf(main)).find((p) => p.merge_commit_sha === main);
     if (!pr) return [`deployment error; no merged PR for main HEAD ${main}; nothing posted`];
@@ -96,22 +127,14 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
   if ('error' in served) return [`error: ${served.error}`];
 
   if (served.env === 'preview') {
-    const prs = (await pullsOf(served.sha)).filter((p) => p.state === 'open' && p.head?.sha === served.sha);
+    const prs = await openHeads(served.sha);
     if (!prs.length) return [`${served.sha} is not an open PR head; no check posted`];
     const why: string[] = [];
     if (!await vercelDeployed(served.sha, 'preview', url)) why.push(`cannot confirm Vercel deployment for ${served.sha}`);
-    if (event.action === 'vercel.deployment.error') why.push('deployment error');
+    if (failed) why.push('deployment error');
     if (served.labEnv !== 'preview') why.push(`LAB_ENV is ${served.labEnv}, not preview`);
     if (!served.healthy) why.push(served.why ?? 'unhealthy');
-    const ok = why.length === 0;
-    await api.post(`${r}/check-runs`, { name: 'preview', head_sha: served.sha, status: 'completed', conclusion: ok ? 'success' : 'failure', output: { title: ok ? 'preview ok' : 'preview failed', summary: ok ? `${url} is healthy` : why.join('; ') } });
-    log.push(`check preview ${ok ? 'success' : 'failure'} ${served.sha}`);
-    // The gate never runs for a human PR into main.
-    for (const p of prs.filter((p) => String(p.base?.ref).startsWith('integ/'))) {
-      await api.post(`${r}/actions/workflows/gate.yml/dispatches`, { ref: 'main', inputs: { pr: String(p.number), head_sha: served.sha } });
-      log.push(`dispatch gate #${p.number}`);
-    }
-    return log;
+    return reportPreview(served.sha, prs, why);
   }
 
   if (served.env === 'production' && event.action === 'vercel.deployment.success') {

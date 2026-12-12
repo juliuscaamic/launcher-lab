@@ -1,7 +1,7 @@
 name: vercel-events
 on:
   repository_dispatch:
-    types: [vercel.deployment.success, vercel.deployment.error, vercel.deployment.promoted]
+    types: [vercel.deployment.success, vercel.deployment.error, vercel.deployment.failed, vercel.deployment.promoted]
 jobs:
   verify:
     runs-on: ubuntu-latest
