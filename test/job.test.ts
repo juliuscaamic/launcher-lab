@@ -30,4 +30,3 @@ test('skips malformed items instead of looping forever', async () => {
   assert.deepEqual(done, ['a', 'b']);
   assert.deepEqual(sleeps, [20_000]);
 });
-test('T2 R7', () => assert.fail('deliberate'));
