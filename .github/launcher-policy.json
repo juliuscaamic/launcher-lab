@@ -10,7 +10,7 @@
   "marginSeconds": 120,
   "staleAfterMinutes": 10,
   "jobStaleMinutes": 3,
-  "containment": [],
+  "containment": [{ "workflow": "lab-job.yml", "action": "disable" }],
   "maxFiles": 300,
   "requiredChecks": ["ci", "preview", "base-tests"],
   "tipChecks": ["ci"],
