@@ -80,10 +80,10 @@ export async function tick(o: { api: Api; fullName: string; policy: Policy; issu
       if (s.sha !== main) {
         const text = `P1: production serves ${s.sha}, main is ${main}.`;
         if (await say(n, `prod-mismatch:${s.sha}:${main}`, text)) log.push('prod-mismatch');
-        // Also on the release's PR once it was verified (a rollback), so a later promotion of it counts as a change there.
+        // Also on the release's PR once it was promoted (a rollback), so a later promotion of it counts as a change there.
         // Merged but not yet promoted is the normal staged state, not a rollback: nothing on the PR then.
         const pr = (await api.all<J>(`${r}/commits/${main}/pulls?per_page=100`)).find((p) => p.merge_commit_sha === main && p.base?.ref === 'main');
-        if (pr && await postIfChanged(api, fullName, policy, pr.number, RELEASE_STATES, `prod-mismatch:${s.sha}:${main}`, text, 'release')) log.push(`prod-mismatch on #${pr.number}`);
+        if (pr && await postIfChanged(api, fullName, policy, pr.number, RELEASE_STATES, `prod-mismatch:${s.sha}:${main}`, text, ['release', 'release-unhealthy'])) log.push(`prod-mismatch on #${pr.number}`);
       } else if (!bad) {
         for (const i of await noteAppRecovery(api, fullName, policy, s.sha)) log.push(`recovered #${i}`);
       }
