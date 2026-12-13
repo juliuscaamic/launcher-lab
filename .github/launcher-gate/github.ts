@@ -8,6 +8,16 @@ const BASE = 'https://api.github.com';
 // Raw GitHub JSON. A missing field reads as undefined, which every comparison in decide treats as a failure.
 type J = Record<string, any>;
 
+// GitHub's primary limit sets remaining 0 and a reset time; the secondary limit sends retry-after. Otherwise a 403 is a refusal.
+function rateLimited(res: Response): string {
+  if (res.status !== 403 && res.status !== 429) return '';
+  const after = res.headers.get('retry-after');
+  if (after) return ` rate limited, retry after ${after} s`;
+  const reset = Number(res.headers.get('x-ratelimit-reset'));
+  if (res.headers.get('x-ratelimit-remaining') === '0' && reset > 0) return ` rate limited until ${new Date(reset * 1000).toISOString()}`;
+  return res.status === 429 ? ' rate limited' : '';
+}
+
 export class Api {
   private token: string;
   private fetchFn: typeof fetch;
@@ -23,7 +33,7 @@ export class Api {
       body: body && JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
     });
-    if (!res.ok) throw new Error(`${method} ${url.slice(BASE.length)}: HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`${method} ${url.slice(BASE.length)}: HTTP ${res.status}${rateLimited(res)}`);
     return res;
   }
 

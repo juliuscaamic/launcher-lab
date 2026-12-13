@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { Api, loadPolicy } from './github.ts';
-import { postOnce } from './incident.ts';
+import { noteAppRecovery, postIfChanged, postOnce } from './incident.ts';
 import type { Policy } from './types.ts';
 
 export type Served = { sha: string; env: string; deploymentId: string; labEnv: string; healthy: boolean; why?: string };
@@ -30,6 +30,9 @@ export async function readDeployment(url: string, get: Get): Promise<Served | { 
   } catch (e) { return { error: `read ${url}: ${(e as Error).message}` }; }
 }
 
+// Marker families of a release's state on the PR into main; the watchdog posts a rollback in the same families.
+export const RELEASE_STATES = ['release', 'release-unhealthy', 'prod-mismatch'];
+
 const origin = (u: unknown) => { try { return new URL(String(u)).origin; } catch { return undefined; } };
 
 export async function verifyEvent(o: { api: Api; fullName: string; policy: Policy; event: Event; get: Get; now: () => number }): Promise<string[]> {
@@ -46,10 +49,12 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
   const pullsOf = (sha: string) => api.all<J>(`${r}/commits/${sha}/pulls?per_page=100`);
   const mainSha = async () => (await api.get<J>(`${r}/branches/main`)).commit?.sha as string;
   const checkRuns = (sha: string) => api.all<J>(`${r}/commits/${sha}/check-runs?per_page=100`, 'check_runs');
-  const green = async (sha: string, runs?: J[]) => {
-    runs ??= await checkRuns(sha);
-    // A job skipped by its `if` (base-tests on a push run) neither passes nor blocks; at least one run must have succeeded.
-    return (name: string) => { const rs = runs.filter((c) => c.name === name && c.conclusion !== 'skipped'); return rs.length > 0 && rs.every((c) => c.conclusion === 'success'); };
+  // A job skipped by its `if` (base-tests on a push run) neither passes nor blocks. 'running': a run has no conclusion yet.
+  const state = (runs: J[], name: string): 'success' | 'running' | 'missing' | 'failed' => {
+    const rs = runs.filter((c) => c.name === name && c.conclusion !== 'skipped');
+    if (!rs.length) return 'missing';
+    if (rs.some((c) => c.conclusion !== null && c.conclusion !== 'success')) return 'failed';
+    return rs.some((c) => c.conclusion === null) ? 'running' : 'success';
   };
   const say = async (pr: number, key: string, text: string) => {
     log.push(await postOnce(api, o.fullName, policy, pr, key, text) ? `comment ${key} on #${pr}` : `skip duplicate ${key}`);
@@ -117,11 +122,17 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
     const main = await mainSha();
     const pr = (await pullsOf(main)).find((p) => p.merge_commit_sha === main);
     if (!pr) return ['no merged PR for main HEAD; nothing posted'];
-    if (prod.sha !== main) { await say(pr.number, `prod-mismatch:${prod.sha}:${main}`, `P1: production serves ${prod.sha}, main is ${main}.`); return log; }
+    // A release's state on its PR can recur (verified, rolled back, verified again): post whenever it changes.
+    const sayState = async (key: string, text: string) => {
+      log.push(await postIfChanged(api, o.fullName, policy, pr.number, RELEASE_STATES, key, text) ? `comment ${key} on #${pr.number}` : `skip duplicate ${key}`);
+    };
+    if (prod.sha !== main) { await sayState(`prod-mismatch:${prod.sha}:${main}`, `P1: production serves ${prod.sha}, main is ${main}.`); return log; }
     const why = [prod.sha !== served.sha && `production serves ${prod.sha}, the promoted deployment is ${served.sha}`, prod.env !== 'production' && `environment is ${prod.env}`, !prod.healthy && (prod.why ?? 'unhealthy')].filter(Boolean);
     if (!why.length && !await prodDeployed(served.sha)) why.push(NO_PROD);
-    if (!why.length) await say(pr.number, `release:${served.deploymentId}`, `release verified: production serves ${prod.sha} (deployment ${served.deploymentId}) and is healthy.`);
-    else await say(pr.number, `release-unhealthy:${served.deploymentId}`, `P1: release not verified for deployment ${served.deploymentId}: ${why.join('; ')}.`);
+    if (!why.length) {
+      await sayState(`release:${served.deploymentId}`, `release verified: production serves ${prod.sha} (deployment ${served.deploymentId}) and is healthy.`);
+      for (const i of await noteAppRecovery(api, o.fullName, policy, prod.sha)) log.push(`recovered #${i}`);
+    } else await sayState(`release-unhealthy:${served.deploymentId}`, `P1: release not verified for deployment ${served.deploymentId}: ${why.join('; ')}.`);
     return log;
   }
 
@@ -160,23 +171,39 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
     const pr = (await pullsOf(served.sha)).find((p) => p.merge_commit_sha === served.sha && p.base?.ref === 'main');
     if (!pr) return [`${served.sha} is not the merge commit of a PR into main; nothing posted`];
     const why: string[] = [];
+    const wait: string[] = [];
     if (!await prodDeployed(served.sha)) why.push(NO_PROD);
     if (served.sha !== main) why.push(`superseded: main is ${main}`);
     if (served.labEnv !== 'production') why.push(`LAB_ENV is ${served.labEnv}, not production`);
     if (!served.healthy) why.push(served.why ?? 'unhealthy');
-    const onMerge = await green(served.sha);
-    if (!onMerge('ci')) why.push('ci not green on the merge commit');
-    const headRuns = await checkRuns(pr.head.sha);
-    const onHead = await green(pr.head.sha, headRuns);
-    for (const n of ['ci', 'base-tests']) if (!onHead(n)) why.push(`${n} not green on PR head ${pr.head.sha}`);
-    if (headRuns.some((c) => c.name === 'preview')) { if (!onHead('preview')) why.push(`preview not green on PR head ${pr.head.sha}`); }
-    else { const p = await previewProblem(pr.head.sha); if (p) why.push(`preview not green on PR head ${pr.head.sha}: ${p}`); }
+    // The push run on main can finish after Vercel's build: missing or running there is pending, and ci completion re-checks it.
+    const HEAD_CHECKS = ['ci', 'base-tests', 'preview'];
+    const checkStates = async () => {
+      const head = await checkRuns(pr.head.sha);
+      return [state(await checkRuns(served.sha), 'ci'), ...HEAD_CHECKS.map((n) => state(head, n))];
+    };
+    const seen = await checkStates();
+    const onMerge = seen[0];
+    if (onMerge === 'failed') why.push('ci not green on the merge commit');
+    else if (onMerge !== 'success') wait.push('ci on the merge commit is still running');
+    // On the head, a missing check never runs (the PR was merged before its CI): that blocks.
+    for (const [i, n] of HEAD_CHECKS.entries()) {
+      const st = seen[i + 1];
+      if (st === 'running') wait.push(`${n} still running on PR head ${pr.head.sha}`);
+      else if (st === 'missing' && n === 'preview') { const p = await previewProblem(pr.head.sha); if (p) why.push(`preview not green on PR head ${pr.head.sha}: ${p}`); }
+      else if (st !== 'success') why.push(`${n} not green on PR head ${pr.head.sha}`);
+    }
     const prod = await readDeployment(productionUrl, get);
     if ('error' in prod) why.push(`cannot read production: ${prod.error}`);
     else if (prod.sha === served.sha) why.push('already live, not staged');
-    await say(pr.number, `deploy:${served.deploymentId}`, why.length
-      ? `do not promote: deployment ${served.deploymentId}, commit ${served.sha}: ${why.join('; ')}`
-      : `safe to promote: deployment ${served.deploymentId}, commit ${served.sha}, preview URL ${url}`);
+    const id = served.deploymentId;
+    const [verdict, text] = why.length ? ['block', `do not promote: deployment ${id}, commit ${served.sha}: ${why.join('; ')}`]
+      : wait.length ? ['pending', `verification pending: deployment ${id}, commit ${served.sha}: ${wait.join('; ')}`]
+      : ['safe', `safe to promote: deployment ${id}, commit ${served.sha}, preview URL ${url}`];
+    const key = `deploy:${id}:${verdict}`;
+    // A check that finished while this run verified also started a ci completion run, which may already have posted the newer verdict.
+    if (verdict === 'pending' && (await checkStates()).join() !== seen.join()) return [...log, `checks changed while verifying; skip ${key}, the ci completion run posts the verdict`];
+    log.push(await postIfChanged(api, o.fullName, policy, pr.number, [`deploy:${id}`], key, text) ? `comment ${key} on #${pr.number}` : `skip duplicate ${key}`);
     // R4: the previous merge was never promoted, so its "safe to promote" is stale. Each staging covers its parent, so a chain is covered.
     if (!('error' in prod) && prod.sha !== served.sha) {
       const parent = (await api.get<J>(`${r}/commits/${served.sha}`)).parents?.[0]?.sha as string | undefined;
@@ -188,6 +215,60 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
   return [`ignored ${event.action} for env ${served.env}`];
 }
 
+// When ci completes (workflow_run, from main): a PR head whose Preview finished before the PR opened gets its preview check,
+// and main HEAD's staged verdict is evaluated again. The URL comes from Vercel's own GitHub Deployment, never from an event,
+// and is then checked by verifyEvent exactly as a Vercel dispatch would be.
+export async function ciCompleted(o: { api: Api; fullName: string; policy: Policy; event: J; get: Get; now: () => number }): Promise<string[]> {
+  const { api, policy } = o;
+  const run = o.event.workflow_run;
+  const sha = String(run?.head_sha);
+  if (String(run?.path).split('@')[0] !== '.github/workflows/ci.yml' || run.conclusion == null || !/^[0-9a-f]{40}$/.test(sha)) return [];
+  const { vercelSender } = policy;
+  if (!policy.productionUrl || !vercelSender) return [];
+  const r = `/repos/${o.fullName}`;
+  const vercelUrl = async (of: string, env: 'preview' | 'production') => {
+    for (const d of await api.all<J>(`${r}/deployments?sha=${of}&per_page=100`)) {
+      if (d.creator?.login !== vercelSender.login || d.creator?.id !== vercelSender.id || !String(d.environment).toLowerCase().startsWith(env)) continue;
+      const st = (await api.get<J[]>(`${r}/deployments/${d.id}/statuses?per_page=1`))[0];
+      const at = st?.state === 'success' ? origin(st.environment_url || st.target_url) : undefined;
+      if (at?.startsWith('https://')) return at;
+    }
+  };
+  const verify = (url: string, target: string) =>
+    verifyEvent({ ...o, event: { action: 'vercel.deployment.success', sender: vercelSender, client_payload: { url, target } } });
+  const log: string[] = [];
+
+  const pulls = await api.all<J>(`${r}/commits/${sha}/pulls?per_page=100`);
+  if (pulls.some((p) => p.state === 'open' && p.head?.sha === sha)) {
+    const runs = await api.all<J>(`${r}/commits/${sha}/check-runs?per_page=100`, 'check_runs');
+    if (!runs.some((c) => c.name === 'preview')) {
+      // A preview that cannot be read is no release problem: logged, so the run does not fail into a P1 "verdict UNKNOWN".
+      try {
+        const url = await vercelUrl(sha, 'preview');
+        log.push(...(url ? (await verify(url, 'preview')).map((l) => l.replace(/^error: /, 'preview error: ')) : [`${sha}: no Vercel Preview yet; its own event will post the check`]));
+      } catch (e) { log.push(`preview error: ${(e as Error).message}`); }
+    }
+  }
+
+  const main = (await api.get<J>(`${r}/branches/main`)).commit?.sha as string;
+  const pr = (await api.all<J>(`${r}/commits/${main}/pulls?per_page=100`)).find((p) => p.merge_commit_sha === main && p.base?.ref === 'main');
+  if (pr && (sha === main || sha === pr.head?.sha)) {
+    // Already live (a ci re-run after promotion): the release was verified when promoted; a staged verdict would be stale.
+    const live = await readDeployment(policy.productionUrl, o.get);
+    if (!('error' in live) && live.sha === main) return [...log, `production already serves main ${main}; no staged verdict`];
+    const url = await vercelUrl(main, 'production');
+    if (url) log.push(...await verify(url, 'production'));
+  }
+  return log;
+}
+
+// A failed run tells ops-events the release verdict is unknown; a deployment Vercel marks as a preview is not the release.
+// out is undefined when the run threw.
+export function exitCode(event: J, out: string[] | undefined): 0 | 1 {
+  const preview = [event.client_payload?.target, event.client_payload?.environment].includes('preview');
+  return !preview && (!out || out.some((l) => l.startsWith('error:'))) ? 1 : 0;
+}
+
 if (import.meta.main) {
   const { GITHUB_EVENT_PATH, GITHUB_TOKEN, GITHUB_REPOSITORY, GATE_POLICY } = process.env;
   if (!GITHUB_EVENT_PATH || !GITHUB_TOKEN || !GITHUB_REPOSITORY || !GATE_POLICY) {
@@ -195,8 +276,15 @@ if (import.meta.main) {
     process.exit(1);
   }
   try {
-    const out = await verifyEvent({ api: new Api(GITHUB_TOKEN), fullName: GITHUB_REPOSITORY, policy: loadPolicy(GATE_POLICY), event: JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8')), get: fetchText, now: Date.now });
+    const event = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
+    const args = { api: new Api(GITHUB_TOKEN), fullName: GITHUB_REPOSITORY, policy: loadPolicy(GATE_POLICY), event, get: fetchText, now: Date.now };
+    const out = event.workflow_run ? await ciCompleted(args) : await verifyEvent(args);
     for (const l of out) console.log(`deploy-verify: ${l}`);
-    if (out.some((l) => l.startsWith('error:'))) process.exit(1);
-  } catch (e) { console.error(`deploy-verify: ${(e as Error).message}`); process.exit(1); }
+    process.exit(exitCode(event, out));
+  } catch (e) {
+    console.error(`deploy-verify: ${(e as Error).message}`);
+    let event: J = {};
+    try { event = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8')); } catch { /* unreadable event: fail */ }
+    process.exit(exitCode(event, undefined));
+  }
 }

@@ -86,7 +86,8 @@ export function decide(i: GateInputs, now: number): Decision {
       else if (!m.ancestorOfTip) no(`dependency ${d} merge is not an ancestor of the target tip`);
     }
   }
-  if (target.tipCi !== 'success') no(`CI on target tip is ${target.tipCi}, not success`);
+  // A completed non-success tip is expected for a repair: it branches from main, which carries the bug. The gate still refuses.
+  if (target.tipCi !== 'success') no(`CI on target tip is ${target.tipCi}, not success${['pending', 'missing'].includes(target.tipCi) ? '' : ': a repair over a failing tip needs human review'}`);
 
   // 8. Target history.
   if (!target.baseIsAncestor) no('history: targetBaseSha is not an ancestor of the target tip');

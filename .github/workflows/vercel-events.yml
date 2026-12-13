@@ -2,6 +2,10 @@ name: vercel-events
 on:
   repository_dispatch:
     types: [vercel.deployment.success, vercel.deployment.error, vercel.deployment.failed, vercel.deployment.promoted]
+  # A late preview check and a fresh release verdict once ci has finished; workflow_run always runs the file on main.
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
 jobs:
   verify:
     runs-on: ubuntu-latest
