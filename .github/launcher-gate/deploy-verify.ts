@@ -45,9 +45,11 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
 
   const pullsOf = (sha: string) => api.all<J>(`${r}/commits/${sha}/pulls?per_page=100`);
   const mainSha = async () => (await api.get<J>(`${r}/branches/main`)).commit?.sha as string;
-  const green = async (sha: string) => {
-    const runs = await api.all<J>(`${r}/commits/${sha}/check-runs?per_page=100`, 'check_runs');
-    return (name: string) => { const rs = runs.filter((c) => c.name === name); return rs.length > 0 && rs.every((c) => c.conclusion === 'success'); };
+  const checkRuns = (sha: string) => api.all<J>(`${r}/commits/${sha}/check-runs?per_page=100`, 'check_runs');
+  const green = async (sha: string, runs?: J[]) => {
+    runs ??= await checkRuns(sha);
+    // A job skipped by its `if` (base-tests on a push run) neither passes nor blocks; at least one run must have succeeded.
+    return (name: string) => { const rs = runs.filter((c) => c.name === name && c.conclusion !== 'skipped'); return rs.length > 0 && rs.every((c) => c.conclusion === 'success'); };
   };
   const say = async (pr: number, key: string, text: string) => {
     log.push(await postOnce(api, o.fullName, policy, pr, key, text) ? `comment ${key} on #${pr}` : `skip duplicate ${key}`);
@@ -66,6 +68,22 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
   const hint = event.client_payload?.target ?? event.client_payload?.environment;
   const prodDeployed = async (sha: string) => hint === 'production' && await vercelDeployed(sha, 'production', url);
   const NO_PROD = 'cannot confirm production deployment';
+  // §6.1 done late, for a head whose Preview finished before its PR opened (a completion PR): the URL comes from Vercel's own
+  // GitHub Deployment of that sha, never from a payload. undefined = healthy.
+  const previewProblem = async (sha: string) => {
+    for (const d of await api.all<J>(`${r}/deployments?sha=${sha}&per_page=100`)) {
+      if (d.creator?.login !== vercelSender.login || d.creator?.id !== vercelSender.id || !String(d.environment).toLowerCase().startsWith('preview')) continue;
+      const st = (await api.get<J[]>(`${r}/deployments/${d.id}/statuses?per_page=1`))[0];
+      const at = st?.state === 'success' ? origin(st.environment_url || st.target_url) : undefined;
+      if (!at?.startsWith('https://')) continue;
+      const p = await readDeployment(at, get);
+      if ('error' in p) return p.error;
+      if (p.sha !== sha) return `${at} serves ${p.sha}`;
+      if (p.labEnv !== 'preview') return `LAB_ENV is ${p.labEnv}, not preview`;
+      return p.healthy ? undefined : p.why ?? 'unhealthy';
+    }
+    return 'no Vercel Preview of it';
+  };
 
   const served = await readDeployment(url, get);
   const failed = event.action === 'vercel.deployment.error' || event.action === 'vercel.deployment.failed';
@@ -148,8 +166,11 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
     if (!served.healthy) why.push(served.why ?? 'unhealthy');
     const onMerge = await green(served.sha);
     if (!onMerge('ci')) why.push('ci not green on the merge commit');
-    const onHead = await green(pr.head.sha);
-    for (const n of ['ci', 'preview', 'base-tests']) if (!onHead(n)) why.push(`${n} not green on PR head ${pr.head.sha}`);
+    const headRuns = await checkRuns(pr.head.sha);
+    const onHead = await green(pr.head.sha, headRuns);
+    for (const n of ['ci', 'base-tests']) if (!onHead(n)) why.push(`${n} not green on PR head ${pr.head.sha}`);
+    if (headRuns.some((c) => c.name === 'preview')) { if (!onHead('preview')) why.push(`preview not green on PR head ${pr.head.sha}`); }
+    else { const p = await previewProblem(pr.head.sha); if (p) why.push(`preview not green on PR head ${pr.head.sha}: ${p}`); }
     const prod = await readDeployment(productionUrl, get);
     if ('error' in prod) why.push(`cannot read production: ${prod.error}`);
     else if (prod.sha === served.sha) why.push('already live, not staged');
