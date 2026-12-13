@@ -33,6 +33,17 @@ export async function opsEvent(o: { api: Api; fullName: string; policy: Policy; 
     return await postOnce(api, fullName, policy, Number(n), `watchdog-ended:${n}`, `P1: watchdog stopped early (conclusion ${run.conclusion}); monitoring is UNKNOWN.`) ? [`watchdog-ended #${n}`] : [];
   }
 
+  // A verification run that did not finish leaves no verdict at all: say so on the release's PR.
+  // Only main's own runs: a PR can add a failing run under this path.
+  if (path === '.github/workflows/vercel-events.yml') {
+    if (!['repository_dispatch', 'workflow_run'].includes(run.event) || run.head_branch !== 'main' || run.head_repository?.full_name !== fullName) return [];
+    if (run.conclusion === 'success' || run.conclusion === 'skipped' || run.conclusion == null) return [];
+    const main = (await api.get<J>(`${r}/branches/main`)).commit?.sha as string;
+    const pr = (await api.all<J>(`${r}/commits/${main}/pulls?per_page=100`)).find((p) => p.merge_commit_sha === main && p.base?.ref === 'main');
+    if (!pr) return [];
+    return await postOnce(api, fullName, policy, pr.number, `verify-failed:${run.id}`, `P1: release verification did not complete (conclusion ${run.conclusion}); the release verdict is UNKNOWN. See run ${run.html_url}.`) ? [`verify-failed #${pr.number}`] : [];
+  }
+
   if (run.name === 'lab-job' && path === '.github/workflows/lab-job.yml' && run.head_branch === 'main' && run.event === 'workflow_dispatch' && run.conclusion === 'success') {
     const log: string[] = [];
     const open = await api.all<J>(`${r}/issues?labels=incident&state=open&per_page=100`);

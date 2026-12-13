@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { Api, loadPolicy } from './github.ts';
 import { approvalLine, parseAuthorityComment } from './authority.ts';
 import { deadman } from './deadman.ts';
-import { fetchText, readDeployment } from './deploy-verify.ts';
-import { GITHUB_ACTIONS_BOT, contain, openIncident, postOnce } from './incident.ts';
+import { RELEASE_STATES, fetchText, readDeployment } from './deploy-verify.ts';
+import { GITHUB_ACTIONS_BOT, contain, lastVerifiedRelease, noteAppRecovery, openIncident, postIfChanged, postOnce } from './incident.ts';
 import type { Authority, Policy } from './types.ts';
 
 type J = Record<string, any>;
@@ -60,17 +60,33 @@ export async function tick(o: { api: Api; fullName: string; policy: Policy; issu
     if (!bad && !('error' in s)) state.lastGood = s.sha;
     log.push(`health ${bad ? 'FAIL' : 'ok'}: ${detail}`);
     if (state.healthFails >= 2) {
+      // Seen healthy in this window, else the last release verified on record (a bad release often starts the window).
+      // Never the failing sha: one seen healthy earlier may be it, and with the served sha unreadable the newest verified release likely is.
+      const served = 'error' in s ? undefined : s.sha;
+      const seen = state.lastGood !== served ? state.lastGood : undefined;
+      const verified = seen || !served ? undefined : await lastVerifiedRelease(api, fullName, served);
+      const good = seen ? `${seen} (seen healthy in this window)` : verified ? `${verified} (last verified release)` : 'unknown';
+      const to = served && (seen ?? verified);
       const inc = await openIncident(api, fullName, policy, `incident:app:${n}`, [
         `P1: production health failed ${state.healthFails} consecutive checks during away #${n}.`,
         `Signal: ${detail}`, `Detected: ${iso(now)}`, `Window started: ${iso(o.windowStart)}`,
-        `Served SHA: ${'error' in s ? 'unreadable' : s.sha}`, `Last good SHA: ${state.lastGood ?? 'unknown'}`,
-        'Recommended: roll back in Vercel to the previous production deployment. No automatic action was taken.',
+        `Served SHA: ${'error' in s ? 'unreadable' : s.sha}`, `Last good SHA: ${good}`,
+        `Recommended: roll back in Vercel to ${to || 'the previous production deployment'}. No automatic action was taken.`,
       ].join('\n'));
       log.push(`incident app #${inc}`);
     }
     if (!('error' in s)) {
       const main = (await api.get<J>(`${r}/commits/main`)).sha as string;
-      if (s.sha !== main && await say(n, `prod-mismatch:${s.sha}:${main}`, `P1: production serves ${s.sha}, main is ${main}.`)) log.push('prod-mismatch');
+      if (s.sha !== main) {
+        const text = `P1: production serves ${s.sha}, main is ${main}.`;
+        if (await say(n, `prod-mismatch:${s.sha}:${main}`, text)) log.push('prod-mismatch');
+        // Also on the release's PR once it was verified (a rollback), so a later promotion of it counts as a change there.
+        // Merged but not yet promoted is the normal staged state, not a rollback: nothing on the PR then.
+        const pr = (await api.all<J>(`${r}/commits/${main}/pulls?per_page=100`)).find((p) => p.merge_commit_sha === main && p.base?.ref === 'main');
+        if (pr && await postIfChanged(api, fullName, policy, pr.number, RELEASE_STATES, `prod-mismatch:${s.sha}:${main}`, text, 'release')) log.push(`prod-mismatch on #${pr.number}`);
+      } else if (!bad) {
+        for (const i of await noteAppRecovery(api, fullName, policy, s.sha)) log.push(`recovered #${i}`);
+      }
     }
   }
 

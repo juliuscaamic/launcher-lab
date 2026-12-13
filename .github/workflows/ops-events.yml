@@ -1,7 +1,7 @@
 name: ops-events
 on:
   workflow_run:
-    workflows: [watchdog, lab-job]
+    workflows: [watchdog, lab-job, vercel-events]
     types: [completed]
 jobs:
   ops:
@@ -10,6 +10,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: write
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
