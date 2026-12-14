@@ -1,4 +1,6 @@
 {
+  "policyVersion": 1,
+  "jobs": [{ "workflow": "lab-job.yml", "heartbeat": "lab-job-heartbeat" }],
   "humanId": 15187521,
   "humanLogin": "juliuscaamic",
   "launcherBotId": 364947404,

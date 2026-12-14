@@ -3,7 +3,7 @@ import { Api, loadPolicy } from './github.ts';
 import { noteAppRecovery, postIfChanged, postOnce } from './incident.ts';
 import type { Policy } from './types.ts';
 
-export type Served = { sha: string; env: string; deploymentId: string; labEnv: string; healthy: boolean; why?: string };
+export type Served = { sha: string; env: string; deploymentId: string; appEnv: string; healthy: boolean; why?: string };
 type Get = (u: string) => Promise<{ status: number; text: string }>;
 type J = Record<string, any>;
 type Event = { action: string; sender: { login: string; id: number }; client_payload: { url?: string; target?: string; environment?: string } };
@@ -19,14 +19,14 @@ export async function readDeployment(url: string, get: Get): Promise<Served | { 
     const v = await get(`${url}/api/version`);
     if (v.status !== 200) return { error: `version: HTTP ${v.status}` };
     const j = JSON.parse(v.text) as J;
-    for (const k of ['sha', 'env', 'deploymentId', 'labEnv']) if (typeof j?.[k] !== 'string' || !j[k]) return { error: `version: missing ${k}` };
+    for (const k of ['sha', 'env', 'deploymentId', 'appEnv']) if (typeof j?.[k] !== 'string' || !j[k]) return { error: `version: missing ${k}` };
     const h = await get(`${url}/api/health`);
     let ok = false;
     try { ok = h.status === 200 && JSON.parse(h.text)?.ok === true; } catch { /* not JSON: unhealthy */ }
     // The sha goes into API paths and the id into comment markers: both come from the deployment, so pin their shape.
     if (!/^[0-9a-f]{40}$/.test(j.sha)) return { error: 'version: sha is not 40 hex characters' };
     if (!/^[A-Za-z0-9_]+$/.test(j.deploymentId)) return { error: 'version: malformed deploymentId' };
-    return { sha: j.sha, env: j.env, deploymentId: j.deploymentId, labEnv: j.labEnv, healthy: ok, ...(ok ? {} : { why: `health: HTTP ${h.status} ${h.text.slice(0, 200)}` }) };
+    return { sha: j.sha, env: j.env, deploymentId: j.deploymentId, appEnv: j.appEnv, healthy: ok, ...(ok ? {} : { why: `health: HTTP ${h.status} ${h.text.slice(0, 200)}` }) };
   } catch (e) { return { error: `read ${url}: ${(e as Error).message}` }; }
 }
 
@@ -84,7 +84,7 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
       const p = await readDeployment(at, get);
       if ('error' in p) return p.error;
       if (p.sha !== sha) return `${at} serves ${p.sha}`;
-      if (p.labEnv !== 'preview') return `LAB_ENV is ${p.labEnv}, not preview`;
+      if (p.appEnv !== 'preview') return `APP_ENV is ${p.appEnv}, not preview`;
       return p.healthy ? undefined : p.why ?? 'unhealthy';
     }
     return 'no Vercel Preview of it';
@@ -161,7 +161,7 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
     const why: string[] = [];
     if (!await vercelDeployed(served.sha, 'preview', url)) why.push(`cannot confirm Vercel deployment for ${served.sha}`);
     if (failed) why.push('deployment error');
-    if (served.labEnv !== 'preview') why.push(`LAB_ENV is ${served.labEnv}, not preview`);
+    if (served.appEnv !== 'preview') why.push(`APP_ENV is ${served.appEnv}, not preview`);
     if (!served.healthy) why.push(served.why ?? 'unhealthy');
     return reportPreview(served.sha, prs, why);
   }
@@ -174,21 +174,22 @@ export async function verifyEvent(o: { api: Api; fullName: string; policy: Polic
     const wait: string[] = [];
     if (!await prodDeployed(served.sha)) why.push(NO_PROD);
     if (served.sha !== main) why.push(`superseded: main is ${main}`);
-    if (served.labEnv !== 'production') why.push(`LAB_ENV is ${served.labEnv}, not production`);
+    if (served.appEnv !== 'production') why.push(`APP_ENV is ${served.appEnv}, not production`);
     if (!served.healthy) why.push(served.why ?? 'unhealthy');
-    // The push run on main can finish after Vercel's build: missing or running there is pending, and ci completion re-checks it.
-    const HEAD_CHECKS = ['ci', 'base-tests', 'preview'];
+    // The push run on main can finish after Vercel's build: missing or running there is pending, and the ci.yml completion re-checks it.
+    const tip = policy.tipChecks;
     const checkStates = async () => {
-      const head = await checkRuns(pr.head.sha);
-      return [state(await checkRuns(served.sha), 'ci'), ...HEAD_CHECKS.map((n) => state(head, n))];
+      const [merge, head] = [await checkRuns(served.sha), await checkRuns(pr.head.sha)];
+      return [...tip.map((n) => state(merge, n)), ...policy.requiredChecks.map((n) => state(head, n))];
     };
     const seen = await checkStates();
-    const onMerge = seen[0];
-    if (onMerge === 'failed') why.push('ci not green on the merge commit');
-    else if (onMerge !== 'success') wait.push('ci on the merge commit is still running');
+    for (const [i, n] of tip.entries()) {
+      if (seen[i] === 'failed') why.push(`${n} not green on the merge commit`);
+      else if (seen[i] !== 'success') wait.push(`${n} on the merge commit is still running`);
+    }
     // On the head, a missing check never runs (the PR was merged before its CI): that blocks.
-    for (const [i, n] of HEAD_CHECKS.entries()) {
-      const st = seen[i + 1];
+    for (const [i, n] of policy.requiredChecks.entries()) {
+      const st = seen[tip.length + i];
       if (st === 'running') wait.push(`${n} still running on PR head ${pr.head.sha}`);
       else if (st === 'missing' && n === 'preview') { const p = await previewProblem(pr.head.sha); if (p) why.push(`preview not green on PR head ${pr.head.sha}: ${p}`); }
       else if (st !== 'success') why.push(`${n} not green on PR head ${pr.head.sha}`);
