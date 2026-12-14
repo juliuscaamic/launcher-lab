@@ -6,7 +6,7 @@ on:
 jobs:
   ops:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 70
     permissions:
       contents: read
       issues: write

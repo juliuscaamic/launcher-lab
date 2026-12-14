@@ -9,13 +9,20 @@ const BASE = 'https://api.github.com';
 type J = Record<string, any>;
 
 // GitHub's primary limit sets remaining 0 and a reset time; the secondary limit sends retry-after. Otherwise a 403 is a refusal.
-function rateLimited(res: Response): string {
-  if (res.status !== 403 && res.status !== 429) return '';
+function rateLimited(res: Response): { text: string; retryAt?: number } {
+  if (res.status !== 403 && res.status !== 429) return { text: '' };
   const after = res.headers.get('retry-after');
-  if (after) return ` rate limited, retry after ${after} s`;
+  // GitHub sends seconds; anything else waits the 60 s GitHub advises.
+  if (after) return { text: ` rate limited, retry after ${after} s`, retryAt: Date.now() + (Number.isFinite(Number(after)) ? Number(after) : 60) * 1000 };
   const reset = Number(res.headers.get('x-ratelimit-reset'));
-  if (res.headers.get('x-ratelimit-remaining') === '0' && reset > 0) return ` rate limited until ${new Date(reset * 1000).toISOString()}`;
-  return res.status === 429 ? ' rate limited' : '';
+  if (res.headers.get('x-ratelimit-remaining') === '0' && reset > 0) return { text: ` rate limited until ${new Date(reset * 1000).toISOString()}`, retryAt: reset * 1000 };
+  return res.status === 429 ? { text: ' rate limited', retryAt: Date.now() + 60_000 } : { text: '' };
+}
+
+// A refusal that lifts at retryAt (epoch ms).
+export class RateLimited extends Error {
+  readonly retryAt: number;
+  constructor(message: string, retryAt: number) { super(message); this.retryAt = retryAt; }
 }
 
 export class Api {
@@ -33,7 +40,11 @@ export class Api {
       body: body && JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
     });
-    if (!res.ok) throw new Error(`${method} ${url.slice(BASE.length)}: HTTP ${res.status}${rateLimited(res)}`);
+    if (!res.ok) {
+      const rl = rateLimited(res);
+      const message = `${method} ${url.slice(BASE.length)}: HTTP ${res.status}${rl.text}`;
+      throw rl.retryAt === undefined ? new Error(message) : new RateLimited(message, rl.retryAt);
+    }
     return res;
   }
 
