@@ -46,10 +46,11 @@ export async function opsEvent(o: { api: Api; fullName: string; policy: Policy; 
     return await postOnce(api, fullName, policy, pr.number, `verify-failed:${run.id}`, `P1: release verification did not complete (conclusion ${run.conclusion}); the release verdict is UNKNOWN. See run ${run.html_url}.`) ? [`verify-failed #${pr.number}`] : [];
   }
 
-  if (run.name === 'lab-job' && path === '.github/workflows/lab-job.yml' && run.head_branch === 'main' && run.event === 'workflow_dispatch' && run.conclusion === 'success') {
+  if (policy.jobs.some((j) => path === `.github/workflows/${j.workflow}`) && run.head_branch === 'main' && run.event === 'workflow_dispatch' && run.conclusion === 'success') {
     const log: string[] = [];
     const open = await api.all<J>(`${r}/issues?labels=incident&state=open&per_page=100`);
-    for (const i of open.filter((i) => !i.pull_request && i.user?.id === GITHUB_ACTIONS_BOT && /<!-- launcher-ops:incident:job:\d+ -->/.test(String(i.body)))) {
+    const mark = new RegExp(`<!-- launcher-ops:incident:job-${(path.split('/').pop() as string).replace(/\.yml$/, '').replace(/\./g, '\\.')}:\\d+ -->`);
+    for (const i of open.filter((i) => !i.pull_request && i.user?.id === GITHUB_ACTIONS_BOT && mark.test(String(i.body)))) {
       if (await postOnce(api, fullName, policy, i.number, `recovered:${i.number}:${run.id}`, `job recovered at ${run.head_sha}.`)) log.push(`recovered #${i.number}`);
     }
     return log;

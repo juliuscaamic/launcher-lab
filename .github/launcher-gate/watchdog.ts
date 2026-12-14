@@ -90,37 +90,40 @@ export async function tick(o: { api: Api; fullName: string; policy: Policy; issu
     }
   }
 
-  // 4. Lab job: a run in progress whose heartbeat has stopped. The beat is the latest `lab-job-heartbeat` commit status
+  // 4. Jobs from policy: a run in progress whose heartbeat has stopped. The beat is the latest heartbeat commit status
   // on the run's head SHA posted by github-actions[bot] (R39); statuses are listed newest first.
-  const runs = await api.all<J>(`${r}/actions/workflows/lab-job.yml/runs?status=in_progress&per_page=100`, 'workflow_runs');
-  if (runs.length) {
-    const staleRuns: J[] = [];
-    let beat = NaN;
-    for (const run of runs) {
-      const st = (await api.all<J>(`${r}/commits/${run.head_sha}/statuses?per_page=100`)).find((x) => x.context === 'lab-job-heartbeat' && x.creator?.id === GITHUB_ACTIONS_BOT);
-      const m = /^Last beat: (\S+)$/.exec(String(st?.description ?? ''));
-      const b = m && ISO.test(m[1]) ? Date.parse(m[1]) : NaN;
-      // A run that has only just started has had no chance to beat yet.
-      const started = Date.parse(run.run_started_at ?? run.created_at);
-      const last = Math.max(Number.isNaN(b) ? -Infinity : b, Number.isNaN(started) ? -Infinity : started);
-      if (now - last > policy.jobStaleMinutes * 60_000) { if (!staleRuns.length) beat = b; staleRuns.push(run); }
-    }
-    if (staleRuns.length) {
-      const ids = staleRuns.map((x) => x.id).join(', ');
-      const did = await contain(api, fullName, policy, 'lab-job.yml');
-      const contained = !did[0].startsWith('refused');
-      const inc = await openIncident(api, fullName, policy, `incident:job:${n}`, [
-        `P1: lab-job run ${ids} is in progress but its heartbeat is older than ${policy.jobStaleMinutes} minutes (away #${n}).`,
-        `Signal: Last beat ${Number.isNaN(beat) ? 'missing or unparseable' : iso(beat)}`, `Detected: ${iso(now)}`, `Window started: ${iso(o.windowStart)}`,
-        `Run SHA: ${staleRuns[0].head_sha ?? 'unknown'}`, `Action: ${did.join('; ')}`,
-        contained ? 'Re-enable lab-job.yml in the Actions tab after the repair is merged.' : 'Recommended: cancel the run and disable lab-job.yml. No automatic action was taken.',
-      ].join('\n'));
-      for (const run of staleRuns) {
-        const key = `contained:lab-job.yml:${run.id}`;
-        const text = contained ? `P0: lab-job.yml disabled and run ${run.id} cancelled (heartbeat stopped). Incident #${inc}.` : `P0: lab-job run ${run.id} is stuck and containment is not approved in policy. Incident #${inc}.`;
-        for (const target of [inc, n]) await say(target, key, text);
+  for (const job of policy.jobs) {
+    const name = job.workflow.replace(/\.yml$/, '');
+    const runs = await api.all<J>(`${r}/actions/workflows/${job.workflow}/runs?status=in_progress&per_page=100`, 'workflow_runs');
+    if (runs.length) {
+      const staleRuns: J[] = [];
+      let beat = NaN;
+      for (const run of runs) {
+        const st = (await api.all<J>(`${r}/commits/${run.head_sha}/statuses?per_page=100`)).find((x) => x.context === job.heartbeat && x.creator?.id === GITHUB_ACTIONS_BOT);
+        const m = /^Last beat: (\S+)$/.exec(String(st?.description ?? ''));
+        const b = m && ISO.test(m[1]) ? Date.parse(m[1]) : NaN;
+        // A run that has only just started has had no chance to beat yet.
+        const started = Date.parse(run.run_started_at ?? run.created_at);
+        const last = Math.max(Number.isNaN(b) ? -Infinity : b, Number.isNaN(started) ? -Infinity : started);
+        if (now - last > policy.jobStaleMinutes * 60_000) { if (!staleRuns.length) beat = b; staleRuns.push(run); }
       }
-      log.push(`job incident #${inc}: ${did.join('; ')}`);
+      if (staleRuns.length) {
+        const ids = staleRuns.map((x) => x.id).join(', ');
+        const did = await contain(api, fullName, policy, job.workflow);
+        const contained = !did[0].startsWith('refused');
+        const inc = await openIncident(api, fullName, policy, `incident:job-${name}:${n}`, [
+          `P1: ${name} run ${ids} is in progress but its heartbeat is older than ${policy.jobStaleMinutes} minutes (away #${n}).`,
+          `Signal: Last beat ${Number.isNaN(beat) ? 'missing or unparseable' : iso(beat)}`, `Detected: ${iso(now)}`, `Window started: ${iso(o.windowStart)}`,
+          `Run SHA: ${staleRuns[0].head_sha ?? 'unknown'}`, `Action: ${did.join('; ')}`,
+          contained ? `Re-enable ${job.workflow} in the Actions tab after the repair is merged.` : `Recommended: cancel the run and disable ${job.workflow}. No automatic action was taken.`,
+        ].join('\n'));
+        for (const run of staleRuns) {
+          const key = `contained:${job.workflow}:${run.id}`;
+          const text = contained ? `P0: ${job.workflow} disabled and run ${run.id} cancelled (heartbeat stopped). Incident #${inc}.` : `P0: ${name} run ${run.id} is stuck and containment is not approved in policy. Incident #${inc}.`;
+          for (const target of [inc, n]) await say(target, key, text);
+        }
+        log.push(`job incident #${inc}: ${did.join('; ')}`);
+      }
     }
   }
   return log;

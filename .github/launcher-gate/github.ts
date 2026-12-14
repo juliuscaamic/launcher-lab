@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { RISKS } from './types.ts';
+import { FLOOR_CHECKS, FLOOR_CRITICAL, FLOOR_PROTECTED, FLOOR_SIGNALS, PROTOCOL, RISKS } from './types.ts';
 import type { Authority, Comment, IssueFacts, MainFacts, Policy } from './types.ts';
 import { canonical, verifyAuthority } from './authority.ts';
 import { issueAuthority, selectIssue, type GateInputs, type PrFacts, type TargetFacts } from './decide.ts';
@@ -90,10 +90,13 @@ export function parsePolicy(json: string): Policy {
   let p: J = {};
   try { p = JSON.parse(json); } catch (e) { bad((e as Error).message); }
   if (!p || typeof p !== 'object') bad('not an object');
+  for (const k of Object.keys(p)) if (!POLICY_KEYS.includes(k)) bad(`unknown key ${k}`);
+  if (!Number.isInteger(p.policyVersion)) bad('policyVersion must be an integer');
+  if (p.policyVersion !== PROTOCOL) bad(`policyVersion ${p.policyVersion} not supported by this gate (protocol ${PROTOCOL})`);
   for (const k of ['humanId', 'launcherBotId', 'launcherAppId']) if (!Number.isInteger(p[k]) || p[k] <= 0) bad(`${k} must be a positive integer`);
   for (const k of ['gateLogin', 'humanLogin']) if (typeof p[k] !== 'string' || !p[k]) bad(`${k} must be a non-empty string`);
   if (p.mode !== 'shadow' && p.mode !== 'live') bad('mode must be shadow or live');
-  if (!RISKS.includes(p.autoMergeMax)) bad('autoMergeMax must be a risk level');
+  if (!RISKS.includes(p.autoMergeMax) || RISKS.indexOf(p.autoMergeMax) > RISKS.indexOf('standard')) bad('autoMergeMax must be low or standard');
   for (const k of ['maxWindowMinutes', 'marginSeconds', 'staleAfterMinutes', 'maxFiles']) if (!(Number.isFinite(p[k]) && p[k] > 0)) bad(`${k} must be positive`);
   const strs = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
   // An empty requiredChecks would make "every required check passed" vacuously true.
@@ -107,13 +110,24 @@ export function parsePolicy(json: string): Policy {
   else if (!(Number.isFinite(p.jobStaleMinutes) && p.jobStaleMinutes > 0)) bad('jobStaleMinutes must be positive');
   if (p.containment === undefined) p.containment = [];
   else if (!Array.isArray(p.containment) || !p.containment.every((c: J) => typeof c?.workflow === 'string' && /^[A-Za-z0-9._-]+\.yml$/.test(c.workflow) && c.action === 'disable')) bad('containment must be {workflow: *.yml, action: "disable"} entries');
+  if (p.jobs === undefined) p.jobs = [];
+  else if (!Array.isArray(p.jobs) || !p.jobs.every((j: J) => typeof j?.workflow === 'string' && /^[A-Za-z0-9._-]+\.yml$/.test(j.workflow) && typeof j.heartbeat === 'string' && !!j.heartbeat)) bad('jobs must be {workflow: *.yml, heartbeat} entries');
+  for (const c of p.containment) if (!p.jobs.some((j: J) => j.workflow === c.workflow)) bad(`containment workflow ${c.workflow} is not in jobs`);
   // Production verification needs both halves; one alone would silently verify nothing.
   if ((p.productionUrl === undefined) !== (p.vercelSender === undefined)) bad('productionUrl and vercelSender must be set together');
   if (p.productionUrl !== undefined && (typeof p.productionUrl !== 'string' || !isOrigin(p.productionUrl))) bad('productionUrl must be an https:// origin with no path or trailing slash');
   const vs = p.vercelSender;
   if (vs !== undefined && (typeof vs?.login !== 'string' || !vs.login || !Number.isInteger(vs.id) || vs.id <= 0)) bad('vercelSender must be {login, id} with a positive integer id');
+  // Floors apply to every project and cannot be removed by the policy file.
+  const union = (a: string[], b: string[]) => [...a, ...b.filter((x) => !a.includes(x))];
+  p.requiredChecks = union(p.requiredChecks, FLOOR_CHECKS);
+  p.riskRules = [...FLOOR_CRITICAL.map((glob) => ({ glob, risk: 'critical' })), ...p.riskRules];
+  p.protectedPaths = union(p.protectedPaths, FLOOR_PROTECTED);
+  p.contentSignals = union(p.contentSignals, FLOOR_SIGNALS);
   return p as Policy;
 }
+
+const POLICY_KEYS = ['policyVersion', 'jobs', 'humanId', 'humanLogin', 'launcherBotId', 'launcherAppId', 'gateLogin', 'mode', 'autoMergeMax', 'maxWindowMinutes', 'marginSeconds', 'staleAfterMinutes', 'maxFiles', 'requiredChecks', 'tipChecks', 'riskRules', 'protectedPaths', 'contentSignals', 'productionUrl', 'vercelSender', 'jobStaleMinutes', 'containment'];
 
 // Path segments from unverified data: a dot segment would let URL normalisation reach another endpoint.
 function seg(p: string): string {
