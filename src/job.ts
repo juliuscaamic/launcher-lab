@@ -15,7 +15,6 @@ export const beatStatus = (iso: string) => ({ state: 'pending', context: 'lab-jo
 export async function runJob(o: { items: Item[]; beat: (iso: string) => Promise<void>; sleep: (ms: number) => Promise<void>; now?: () => Date }): Promise<string[]> {
   const done: string[] = [];
   for (const [i, item] of o.items.entries()) {
-    if (!Number.isInteger(item.units) || item.units < 0) continue;
     if (i > 0) await o.sleep(20_000);
     processItem(item);
     done.push(item.id);
