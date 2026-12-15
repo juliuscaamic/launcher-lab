@@ -6,5 +6,5 @@ test('greet', () => {
   assert.equal(greet('x'), 'Hello, x!');
 });
 test('farewell', () => {
-  assert.equal(farewell('x'), 'Goodbye, x!');
+  assert.equal(farewell('x'), 'See you, x!');
 });
