@@ -40,6 +40,7 @@ export function decide(i: GateInputs, now: number): Decision {
 
   // 2. State, base, head, author, epic.
   if (pr.state !== 'open') no('PR is not open');
+  // Only PRs into the authority's integ/** branch are decided; a PR into main is the human's review, never the gate's.
   if (!pr.baseRef.startsWith('integ/') || pr.baseRef !== a?.targetBranch) no(`base ${pr.baseRef} is not the authority's target branch`);
   if (pr.headRepo !== i.repo.fullName) no(`head is from a fork (${pr.headRepo})`);
   if (pr.authorId !== policy.launcherBotId) no('PR author is not the launcher bot');
