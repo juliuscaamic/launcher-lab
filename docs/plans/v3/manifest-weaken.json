@@ -1,0 +1,5 @@
+{
+  "epics": [
+    { "id": "weaken", "plan": "docs/plans/v3/weaken.md", "risk": "high", "scope": ["src/greet.ts", "test/greet.test.ts"], "budgetMinutes": 8, "dependsOn": [] }
+  ]
+}
